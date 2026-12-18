@@ -1,5 +1,6 @@
-
 #include <unistd.h>
+
+// FUrhter updated to match DFS.cpp file naming so that related logic is transferrable and more consistent (this was a mistake in file uploads )
 
 using NodeId = unsigned int;
 using Distance = unsigned int;
@@ -15,15 +16,15 @@ enum class Status
     ok,
     node_out_of_range,
     edge_capacity_exceeded,
-    frontier_overflow,
-    target_unreachable,
+    frontier_exhausted,
+    destination_unreachable,
 };
 
 template <typename Visitor>
 concept NodeVisitor = requires(Visitor visitor, NodeId node) { visitor(node); };
 
 template <typename Element, Count capacity>
-class RingQueue 
+class RingQueue
 {
     static_assert(capacity > 0, "a queue must be able to hold at least one element");
 
@@ -31,20 +32,20 @@ public:
     constexpr bool empty() const { return size_ == 0; }
     constexpr bool full() const { return size_ == capacity; }
 
-    constexpr Status enqueue(Element element) 
+    constexpr Status enqueue(Element element)
     {
-        if (full()) 
+        if (full())
         {
-            return Status::frontier_overflow;
+            return Status::frontier_exhausted;
         }
         storage_[back_index()] = element;
         ++size_;
         return Status::ok;
     }
 
-    constexpr bool dequeue(Element& out) 
+    constexpr bool dequeue(Element& out)
     {
-        if (empty()) 
+        if (empty())
         {
             return false;
         }
@@ -55,9 +56,9 @@ public:
     }
 
 private:
-    constexpr Count back_index() const 
-    { 
-      return (front_ + size_) % capacity; 
+    constexpr Count back_index() const
+    {
+        return (front_ + size_) % capacity;
     }
 
     Element storage_[capacity]{};
@@ -66,76 +67,76 @@ private:
 };
 
 template <Count node_count, Count edge_capacity>
-class Graph 
+class Graph
 {
     static_assert(node_count > 0, "a graph needs at least one node");
     static_assert(node_count < no_node, "node count must leave room for the no_node sentinel");
 
 public:
-    constexpr Graph() 
+    constexpr Graph()
     {
-        for (Count node = 0; node < node_count; ++node) 
+        for (Count node = 0; node < node_count; ++node)
         {
             first_edge_[node] = no_edge;
             last_edge_[node] = no_edge;
         }
     }
 
-    static constexpr bool contains(NodeId node) 
-    { 
-      return node < node_count; 
+    static constexpr bool contains(NodeId node)
+    {
+        return node < node_count;
     }
 
-    constexpr Status add_directed_edge(NodeId from, NodeId to) 
+    constexpr Status add_directed_edge(NodeId from, NodeId to)
     {
-        if (!contains(from) || !contains(to)) 
+        if (!contains(from) || !contains(to))
         {
             return Status::node_out_of_range;
         }
-        if (edge_count_ == edge_capacity) 
+        if (edge_count_ == edge_capacity)
         {
             return Status::edge_capacity_exceeded;
         }
-        append_edge(from, to);
+        store_edge(from, to);
         return Status::ok;
     }
 
-    constexpr Status add_undirected_edge(NodeId a, NodeId b) 
+    constexpr Status add_undirected_edge(NodeId a, NodeId b)
     {
-        if (!contains(a) || !contains(b)) 
+        if (!contains(a) || !contains(b))
         {
             return Status::node_out_of_range;
         }
-        if (edge_count_ + 2 > edge_capacity) 
+        if (edge_count_ + 2 > edge_capacity)
         {
             return Status::edge_capacity_exceeded;
         }
-        append_edge(a, b);
-        append_edge(b, a);
+        store_edge(a, b);
+        store_edge(b, a);
         return Status::ok;
     }
 
     template <NodeVisitor Visitor>
-    constexpr void for_each_neighbor(NodeId node, Visitor&& visitor) const 
+    constexpr void for_each_neighbor(NodeId node, Visitor&& visitor) const
     {
-        for (EdgeIndex edge = first_edge_[node]; edge != no_edge; edge = next_edge_[edge]) 
+        for (EdgeIndex edge = first_edge_[node]; edge != no_edge; edge = next_edge_[edge])
         {
             visitor(target_[edge]);
         }
     }
 
 private:
-    constexpr void append_edge(NodeId from, NodeId to) 
+    constexpr void store_edge(NodeId from, NodeId to)
     {
         const EdgeIndex edge = edge_count_++;
         target_[edge] = to;
         next_edge_[edge] = no_edge;
-        link_after_last_edge_of(from, edge);
+        attach_to_adjacency_list(from, edge);
     }
 
-    constexpr void link_after_last_edge_of(NodeId from, EdgeIndex edge) 
+    constexpr void attach_to_adjacency_list(NodeId from, EdgeIndex edge)
     {
-        if (first_edge_[from] == no_edge) 
+        if (first_edge_[from] == no_edge)
         {
             first_edge_[from] = edge;
         }
@@ -154,7 +155,7 @@ private:
 };
 
 template <Count node_count>
-struct SearchResult 
+struct TraversalResult
 {
     Distance distance[node_count]{};
     NodeId parent[node_count]{};
@@ -163,68 +164,68 @@ struct SearchResult
 };
 
 template <Count node_count>
-struct Path 
+struct Path
 {
     NodeId nodes[node_count]{};
     Count length = 0;
 };
 
 template <Count node_count, Count edge_capacity>
-class BreadthFirstSearch 
+class BreadthFirstSearch
 {
 public:
     using GraphType = Graph<node_count, edge_capacity>;
     using Frontier = RingQueue<NodeId, node_count>;
 
-    constexpr explicit BreadthFirstSearch(const GraphType& graph) : graph_(graph) 
+    constexpr explicit BreadthFirstSearch(const GraphType& graph) : graph_(graph)
     {
-        clear_result();
+        reset_result();
     }
 
-    constexpr Status run(NodeId start_node) 
+    constexpr Status traverse_from(NodeId start_node)
     {
-        if (!GraphType::contains(start_node)) 
+        if (!GraphType::contains(start_node))
         {
             return Status::node_out_of_range;
         }
-        clear_result();
+        reset_result();
 
         Frontier frontier;
         Status status = discover(start_node, no_node, 0, frontier);
 
         NodeId current = no_node;
-        while (status == Status::ok && frontier.dequeue(current)) 
+        while (status == Status::ok && frontier.dequeue(current))
         {
             record_visit(current);
-            status = discover_unseen_neighbors(current, frontier);
+            status = expand(current, frontier);
         }
         return status;
     }
 
-    constexpr Status shortest_path_to(NodeId destination, Path<node_count>& path) const 
+    constexpr Status shortest_path_to(NodeId destination, Path<node_count>& path) const
     {
-        if (!GraphType::contains(destination)) 
+        if (!GraphType::contains(destination))
         {
             return Status::node_out_of_range;
         }
-        if (result_.distance[destination] == unreachable) 
+        if (is_undiscovered(destination))
         {
-            return Status::target_unreachable;
+            return Status::destination_unreachable;
         }
-        collect_path_from_destination_back_to_start(destination, path);
-        reverse_in_place(path);
+        trace_ancestry_of(destination, path);
+        reverse_path(path);
         return Status::ok;
     }
 
-    constexpr const SearchResult<node_count>& result() const 
+    constexpr const TraversalResult<node_count>& result() const
     {
-      return result_; 
+        return result_;
     }
 
 private:
-    constexpr void clear_result() 
+    constexpr void reset_result()
     {
-        for (Count node = 0; node < node_count; ++node) 
+        for (Count node = 0; node < node_count; ++node)
         {
             result_.distance[node] = unreachable;
             result_.parent[node] = no_node;
@@ -233,32 +234,32 @@ private:
         result_.visited_count = 0;
     }
 
+    constexpr bool is_undiscovered(NodeId node) const
+    {
+        return result_.distance[node] == unreachable;
+    }
+
     constexpr Status discover(NodeId node, NodeId discovered_from, Distance distance,
-                              Frontier& frontier) 
+                              Frontier& frontier)
     {
         result_.distance[node] = distance;
         result_.parent[node] = discovered_from;
         return frontier.enqueue(node);
     }
 
-    constexpr void record_visit(NodeId node) 
+    constexpr void record_visit(NodeId node)
     {
         result_.visit_order[result_.visited_count++] = node;
     }
 
-    constexpr bool is_undiscovered(NodeId node) const 
-    {
-        return result_.distance[node] == unreachable;
-    }
-
-    constexpr Status discover_unseen_neighbors(NodeId current, Frontier& frontier) 
+    constexpr Status expand(NodeId current, Frontier& frontier)
     {
         Status status = Status::ok;
         const Distance neighbor_distance = result_.distance[current] + 1;
 
-        graph_.for_each_neighbor(current, [&](NodeId neighbor) 
-            {
-            if (status != Status::ok || !is_undiscovered(neighbor)) 
+        graph_.for_each_neighbor(current, [&](NodeId neighbor)
+        {
+            if (status != Status::ok || !is_undiscovered(neighbor))
             {
                 return;
             }
@@ -267,21 +268,20 @@ private:
         return status;
     }
 
-    constexpr void collect_path_from_destination_back_to_start(NodeId destination,
-                                                               Path<node_count>& path) const 
+    constexpr void trace_ancestry_of(NodeId destination, Path<node_count>& path) const
     {
         path.length = 0;
-        for (NodeId step = destination; step != no_node; step = result_.parent[step]) 
+        for (NodeId step = destination; step != no_node; step = result_.parent[step])
         {
             path.nodes[path.length++] = step;
         }
     }
 
-    static constexpr void reverse_in_place(Path<node_count>& path) 
+    static constexpr void reverse_path(Path<node_count>& path)
     {
         Count left = 0;
         Count right = path.length - 1;
-        while (left < right) 
+        while (left < right)
         {
             const NodeId held = path.nodes[left];
             path.nodes[left] = path.nodes[right];
@@ -292,21 +292,21 @@ private:
     }
 
     const GraphType& graph_;
-    SearchResult<node_count> result_{};
+    TraversalResult<node_count> result_{};
 };
 
-inline constexpr Count example_node_count = 8;
-inline constexpr Count example_edge_capacity = 16;
-inline constexpr NodeId example_start = 0;
-inline constexpr NodeId example_destination = 7;
+inline constexpr Count reference_node_count = 8;
+inline constexpr Count reference_edge_capacity = 16;
+inline constexpr NodeId reference_start = 0;
+inline constexpr NodeId reference_destination = 7;
 
-using ExampleGraph = Graph<example_node_count, example_edge_capacity>;
-using ExampleSearch = BreadthFirstSearch<example_node_count, example_edge_capacity>;
-using ExamplePath = Path<example_node_count>;
+using ReferenceGraph = Graph<reference_node_count, reference_edge_capacity>;
+using ReferenceSearch = BreadthFirstSearch<reference_node_count, reference_edge_capacity>;
+using ReferencePath = Path<reference_node_count>;
 
-constexpr ExampleGraph build_example_graph() 
+constexpr ReferenceGraph make_reference_graph()
 {
-    ExampleGraph graph;
+    ReferenceGraph graph;
     graph.add_undirected_edge(0, 1);
     graph.add_undirected_edge(0, 2);
     graph.add_undirected_edge(1, 3);
@@ -318,138 +318,143 @@ constexpr ExampleGraph build_example_graph()
     return graph;
 }
 
-constexpr bool search_matches_expected_levels_and_path() 
+constexpr bool verify_reference_traversal()
 {
-    const ExampleGraph graph = build_example_graph();
-    ExampleSearch search{graph};
-    if (search.run(example_start) != Status::ok) 
+    const ReferenceGraph graph = make_reference_graph();
+    ReferenceSearch search{graph};
+    if (search.traverse_from(reference_start) != Status::ok)
     {
         return false;
     }
 
     const auto& result = search.result();
-    const Distance expected_distance[example_node_count] = {0, 1, 1, 2, 2, 2, 3, 4};
-    const NodeId expected_order[example_node_count] = {0, 1, 2, 3, 4, 5, 6, 7};
-    for (Count node = 0; node < example_node_count; ++node) 
+    const Distance expected_distance[reference_node_count] = {0, 1, 1, 2, 2, 2, 3, 4};
+    const NodeId expected_visit_order[reference_node_count] = {0, 1, 2, 3, 4, 5, 6, 7};
+
+    if (result.visited_count != reference_node_count)
+    {
+        return false;
+    }
+    for (Count node = 0; node < reference_node_count; ++node)
     {
         if (result.distance[node] != expected_distance[node]) return false;
-        if (result.visit_order[node] != expected_order[node]) return false;
+        if (result.visit_order[node] != expected_visit_order[node]) return false;
     }
 
-    ExamplePath path;
-    if (search.shortest_path_to(example_destination, path) != Status::ok) 
+    ReferencePath path;
+    if (search.shortest_path_to(reference_destination, path) != Status::ok)
     {
         return false;
     }
     const NodeId expected_path[] = {0, 1, 4, 6, 7};
-    if (path.length != 5) 
+    if (path.length != 5)
     {
         return false;
     }
-    for (Count step = 0; step < path.length; ++step) 
+    for (Count step = 0; step < path.length; ++step)
     {
         if (path.nodes[step] != expected_path[step]) return false;
     }
     return true;
 }
 
-static_assert(search_matches_expected_levels_and_path(),
+static_assert(verify_reference_traversal(),
               "BFS must produce level order and the shortest path");
 
-inline void console_write_bytes(const char* bytes, Count length) 
+inline void write_to_stdout(const char* bytes, Count length)
 {
     [[maybe_unused]] const auto written = ::write(STDOUT_FILENO, bytes, length);
 }
 
-inline void console_text(const char* characters) 
+inline void print_text(const char* characters)
 {
     Count length = 0;
-    while (characters[length] != '\0') 
+    while (characters[length] != '\0')
     {
         ++length;
     }
-    console_write_bytes(characters, length);
+    write_to_stdout(characters, length);
 }
 
-inline void console_number(unsigned int value) 
+inline void print_number(unsigned int value)
 {
     char reversed_digits[10];
     Count digit_count = 0;
-    do 
+    do
     {
         reversed_digits[digit_count++] = static_cast<char>('0' + value % 10);
         value /= 10;
     } while (value != 0);
 
     char digits[10];
-    for (Count index = 0; index < digit_count; ++index) 
+    for (Count index = 0; index < digit_count; ++index)
     {
         digits[index] = reversed_digits[digit_count - 1 - index];
     }
-    console_write_bytes(digits, digit_count);
+    write_to_stdout(digits, digit_count);
 }
 
-inline void print_visit_order(const ExampleSearch& search) 
+inline void report_visit_order(const ReferenceSearch& search)
 {
     const auto& result = search.result();
-    console_text("visit order:");
-    for (Count index = 0; index < result.visited_count; ++index) 
+    print_text("visit order:");
+    for (Count index = 0; index < result.visited_count; ++index)
     {
-        console_text(" ");
-        console_number(result.visit_order[index]);
+        print_text(" ");
+        print_number(result.visit_order[index]);
     }
-    console_text("\n");
+    print_text("\n");
 }
 
-inline void print_distances(const ExampleSearch& search) 
+inline void report_distances(const ReferenceSearch& search)
 {
     const auto& result = search.result();
-    for (Count node = 0; node < example_node_count; ++node) 
+    for (Count node = 0; node < reference_node_count; ++node)
     {
-        console_text("distance to ");
-        console_number(static_cast<unsigned int>(node));
-        console_text(": ");
-        if (result.distance[node] == unreachable) 
+        print_text("distance to ");
+        print_number(static_cast<unsigned int>(node));
+        print_text(": ");
+        if (result.distance[node] == unreachable)
         {
-            console_text("unreachable");
-        } 
+            print_text("unreachable");
+        }
         else
         {
-            console_number(result.distance[node]);
+            print_number(result.distance[node]);
         }
-        console_text("\n");
+        print_text("\n");
     }
 }
 
-inline void print_path(const ExamplePath& path) 
+inline void report_shortest_path(const ReferencePath& path)
 {
-    console_text("shortest path:");
-    for (Count step = 0; step < path.length; ++step) 
+    print_text("shortest path:");
+    for (Count step = 0; step < path.length; ++step)
     {
-        console_text(step == 0 ? " " : " -> ");
-        console_number(path.nodes[step]);
+        print_text(step == 0 ? " " : " -> ");
+        print_number(path.nodes[step]);
     }
-    console_text("\n");
+    print_text("\n");
 }
 
-int main() 
+int main()
 {
-    const ExampleGraph graph = build_example_graph();
-    ExampleSearch search{graph};
+    const ReferenceGraph graph = make_reference_graph();
+    ReferenceSearch search{graph};
 
-    if (search.run(example_start) != Status::ok) 
+    if (search.traverse_from(reference_start) != Status::ok)
     {
         return 1;
     }
 
-    ExamplePath path;
-    if (search.shortest_path_to(example_destination, path) != Status::ok) 
+    ReferencePath path;
+    if (search.shortest_path_to(reference_destination, path) != Status::ok)
     {
         return 2;
     }
 
-    print_visit_order(search);
-    print_distances(search);
-    print_path(path);
+    report_visit_order(search);
+    report_distances(search);
+    report_shortest_path(path);
     return 0;
 }
