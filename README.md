@@ -16,3 +16,5 @@ BFS_windows.cpp
 and
 DFS_linux.cpp are meant to compile on windows
 however i used a chatbot to correct related windows areas which are about 7 lines added to each and also changes to the newline fron '\n' to '\n\r'
+which means the files with _linux.cpp extensions are purely my work
+and the windows extensions have slight modifications to work with windows
