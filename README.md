@@ -9,3 +9,10 @@ while BFS uses a Queue
 both were implemented as classes to simplify
 both codes also have ways to construct a graph to simplify how to use it and most of the complexities are abstracted away at the end
 I may have overdone this but it was an opportunity to practice some stuff 
+This code was tested to work compile and work on linux
+
+the other two files
+BFS_windows.cpp
+and
+DFS_linux.cpp are meant to compile on windows
+however i used a chatbot to correct related windows areas which are about 7 lines added to each and also changes to the newline fron '\n' to '\n\r'
